@@ -222,6 +222,7 @@ textarea {
   <section class="card">
     <h2>Datos</h2>
     <p class="sub" id="dataInfo">Tus datos viven en tu iCloud (tiempo-pantalla.txt). Esta página no los envía a ningún servidor.</p>
+    <p class="note" id="diag"></p>
     <div class="tools">
       <label class="btn">Cargar archivo de iCloud<input type="file" id="fileIn" accept=".txt,.json,.jsonl,text/plain,application/json" hidden></label>
       <button class="btn" id="exportBtn">Descargar copia</button>
@@ -230,9 +231,12 @@ textarea {
   </section>
 </main>
 
+<script>window.TP_DATA = "__TP_DATA__";</script>
 <script>
 (function () {
   "use strict";
+  var VERSION = "2026-12-02";
+  var INCRUSTADO = typeof window.TP_DATA === "string" && window.TP_DATA !== "__TP_" + "DATA__";
   var KEY = "tp-datos-v1";
   var MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
   var SERIES = ["--series-1", "--series-2", "--series-3", "--series-4"];
@@ -581,6 +585,7 @@ textarea {
 
   function render() {
     var has = weeks.length > 0;
+    diag();
     document.getElementById("empty").classList.toggle("hidden", has || !document.getElementById("paste").classList.contains("hidden"));
     document.getElementById("content").classList.toggle("hidden", !has);
     document.getElementById("exportBtn").disabled = !load();
@@ -721,6 +726,15 @@ textarea {
     banner._t = setTimeout(function () { b.classList.add("hidden"); }, 5000);
   }
 
+  var origen = "guardado en este navegador";
+  function diag() {
+    var el = document.getElementById("diag");
+    if (!el) return;
+    var u = weeks[weeks.length - 1];
+    el.textContent = "Versión " + VERSION + " · origen: " + origen + " · " + weeks.length + " semanas" +
+      (u ? " · última: semana del " + weekLabel(u) : "");
+  }
+
   function setRaw(raw, origin) {
     var w = buildWeeks(raw);
     if (!w.length) { banner("No encontré semanas válidas en " + origin + "."); return false; }
@@ -743,7 +757,7 @@ textarea {
   // Abierta desde un ícono de la pantalla de inicio ("app web"): su almacenamiento es distinto al de Safari
   var esAppInicio = window.navigator.standalone === true ||
     (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
-  if (esAppInicio && !window.TP_DATA) document.getElementById("standalone").classList.remove("hidden");
+  if (esAppInicio && !INCRUSTADO) document.getElementById("standalone").classList.remove("hidden");
   document.getElementById("exportBtn").addEventListener("click", function () {
     var raw = load();
     if (!raw) return;
@@ -808,9 +822,13 @@ textarea {
           (weeks.length === 1 ? " Si falta tu historial, ejecuta el Atajo Restaurar una vez." : ""));
       } catch (e) { banner("No pude leer la semana que envió el Atajo."); }
     } else if (hash.indexOf("d=") === 0) {
+      // Forma principal: el Atajo envía el archivo completo de iCloud y reemplaza lo guardado,
+      // así la página no depende de lo que Safari haya conservado entre semanas
       try {
+        origen = "enlace del Atajo (#d)";
         fromLink = setRaw(decodeB64(decodeURIComponent(hash.slice(2))), "el enlace del Atajo");
-      } catch (e) { banner("No pude leer los datos que envió el Atajo."); }
+        if (fromLink) banner("Historial actualizado desde iCloud: " + weeks.length + " semanas, la última es la del " + weekLabel(weeks[weeks.length - 1]) + ".");
+      } catch (e) { banner("No pude leer los datos que envió el Atajo (" + e.message + ")."); }
     }
     if (hash) history.replaceState(null, "", location.pathname + location.search);
     return fromLink;
@@ -823,8 +841,9 @@ textarea {
     render();
   }
 
-  // En el Mac, ver_en_mac.py incrusta el archivo de iCloud en window.TP_DATA (Base64)
-  if (window.TP_DATA) {
+  // En el Mac, ver_en_mac.py reemplaza el marcador __TP_DATA__ por el archivo de iCloud (Base64)
+  if (INCRUSTADO) {
+    origen = "archivo de iCloud incrustado";
     if (!setRaw(decodeB64(window.TP_DATA), "el archivo de iCloud")) desdeGuardado();
   } else {
     if (!procesarHash()) desdeGuardado();
