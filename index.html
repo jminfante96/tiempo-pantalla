@@ -144,6 +144,12 @@ textarea {
 .note { font-size: 12px; color: var(--text-muted); margin-top: 10px; }
 .banner { font-size: 13px; color: var(--text-secondary); background: var(--chip-bg); border-radius: 10px; padding: 8px 12px; margin-top: 10px; }
 .hidden { display: none !important; }
+details.historial summary { list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: 10px; }
+details.historial summary::-webkit-details-marker { display: none; }
+details.historial summary h2 { margin: 0; }
+details.historial summary::after { content: "Mostrar"; margin-left: auto; font-size: 14px; color: var(--series-1); }
+details.historial[open] summary::after { content: "Ocultar"; }
+details.historial[open] summary { margin-bottom: 8px; }
 </style>
 </head>
 <body>
@@ -152,8 +158,8 @@ textarea {
   <div id="banner" class="banner hidden"></div>
 
   <section id="standalone" class="card hidden">
-    <h2>Estás en la app de inicio</h2>
-    <p class="sub">Esta app guarda sus datos aparte de Safari, y el Atajo "Registrar" siempre abre Safari, así que aquí no llegan las semanas nuevas. Para verlas al día, abre la webapp con el Atajo "Ver" o desde Safari, o actualiza aquí con tu archivo de iCloud (Shortcuts → tiempo-pantalla.txt).</p>
+    <h2>Sin datos en la app de inicio</h2>
+    <p class="sub">Esta app guarda sus datos aparte de Safari. Para cargarlos, elige tu archivo de iCloud (Shortcuts → tiempo-pantalla.txt) o abre la webapp con el Atajo "Ver".</p>
     <label class="btn primary" style="display:block;text-align:center">Actualizar desde iCloud<input type="file" id="fileIn2" accept=".txt,.json,.jsonl,text/plain,application/json" hidden></label>
   </section>
 
@@ -210,13 +216,13 @@ textarea {
       <div class="chips" id="exclChips" style="margin:0"></div>
     </section>
 
-    <section class="card">
-      <h2>Historial</h2>
+    <details class="card historial">
+      <summary><h2>Historial</h2><span class="sub" id="histCount"></span></summary>
       <table>
         <thead><tr><th>Semana del</th><th class="n">Prom. diario</th><th>App principal</th></tr></thead>
         <tbody id="tbody"></tbody>
       </table>
-    </section>
+    </details>
   </div>
 
   <section class="card">
@@ -235,7 +241,7 @@ textarea {
 <script>
 (function () {
   "use strict";
-  var VERSION = "2026-12-02";
+  var VERSION = "2026-12-02b";
   var INCRUSTADO = typeof window.TP_DATA === "string" && window.TP_DATA !== "__TP_" + "DATA__";
   var KEY = "tp-datos-v1";
   var MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
@@ -279,6 +285,12 @@ textarea {
     var sec = t.match(/(\d+)\s*s/);
     if (!h && !m && !sec) return null;
     return (h ? parseFloat(h[1].replace(",", ".")) * 60 : 0) + (m ? +m[1] : 0) + (sec ? +sec[1] / 60 : 0);
+  }
+
+  function nombreCorto(n) {
+    n = n.trim();
+    var i = n.indexOf(":");
+    return i >= 3 ? n.slice(0, i).trim() : n;
   }
 
   function mondayOf(d) {
@@ -372,7 +384,7 @@ textarea {
       if (prom == null) return;
       var apps = (Array.isArray(d.apps) ? d.apps : []).map(function (a) {
         var min = parseDur(a && a.tiempo);
-        var nombre = a && typeof a.nombre === "string" ? a.nombre.trim() : "";
+        var nombre = a && typeof a.nombre === "string" ? nombreCorto(a.nombre) : "";
         return nombre && min != null ? { nombre: nombre, diario: min / dias } : null;
       }).filter(Boolean);
       var key = isoDay(mon);
@@ -427,6 +439,19 @@ textarea {
 
   // ---------- Gráfico de líneas (SVG) ----------
 
+  // Tendencia por mínimos cuadrados sobre los puntos con dato: pendiente (min/semana) y valor en i
+  function tendencia(values) {
+    var pts = [];
+    values.forEach(function (v, i) { if (v != null) pts.push([i, v]); });
+    if (pts.length < 3) return null;
+    var n = pts.length, sx = 0, sy = 0, sxy = 0, sxx = 0;
+    pts.forEach(function (p) { sx += p[0]; sy += p[1]; sxy += p[0] * p[1]; sxx += p[0] * p[0]; });
+    var den = n * sxx - sx * sx;
+    if (!den) return null;
+    var m = (n * sxy - sx * sy) / den, b = (sy - m * sx) / n;
+    return { pendiente: m, en: function (i) { return Math.max(0, m * i + b); }, desde: pts[0][0], hasta: pts[n - 1][0] };
+  }
+
   // Escala en pasos "redondos" (15 min, 30 min, 1 h…) con a lo más 5 divisiones
   function niceScale(v) {
     var steps = [15, 30, 60, 90, 120, 180, 240];
@@ -472,6 +497,14 @@ textarea {
       if (i !== n - 1 && n - 1 - i < every) return;
       var tx = add("text", { x: x(i), y: H - 6, "text-anchor": n === 1 ? "middle" : i === 0 ? "start" : i === n - 1 ? "end" : "middle" });
       tx.textContent = lb;
+    });
+    // Línea de tendencia (punteada, gris) detrás de la serie
+    series.forEach(function (s) {
+      if (!s.trend) return;
+      var t = tendencia(s.values);
+      if (!t) return;
+      add("line", { x1: x(t.desde), y1: y(t.en(t.desde)), x2: x(t.hasta), y2: y(t.en(t.hasta)),
+        stroke: css("--text-muted"), "stroke-width": 1.5, "stroke-dasharray": "5 4", "stroke-linecap": "round" });
     });
     // Líneas y puntos
     var cross = add("line", { y1: pad.t, y2: pad.t + ih, stroke: css("--text-muted"), "stroke-width": 1, "stroke-dasharray": "3 3", opacity: 0 });
@@ -586,6 +619,7 @@ textarea {
   function render() {
     var has = weeks.length > 0;
     diag();
+    if (typeof avisoAppInicio === "function" && esAppInicio !== undefined) avisoAppInicio();
     document.getElementById("empty").classList.toggle("hidden", has || !document.getElementById("paste").classList.contains("hidden"));
     document.getElementById("content").classList.toggle("hidden", !has);
     document.getElementById("exportBtn").disabled = !load();
@@ -606,17 +640,24 @@ textarea {
       (exList.length ? "<span>Sin contar " + esc(exList.join(", ")) + (la.ex ? " (" + fmt(la.ex) + " al día)" : "") + "</span>" : "") +
       "</div>";
 
-    document.getElementById("totalSub").textContent = exList.length
+    var proms = A.map(function (w) { return w.prom; });
+    var tend = tendencia(proms), tendTxt = "";
+    if (tend) {
+      var pm = Math.round(tend.pendiente);
+      tendTxt = " Línea punteada: tendencia (" + (pm === 0 ? "estable" : (pm < 0 ? "baja " : "sube ") + fmt(Math.abs(pm)) + " por semana") + ").";
+    }
+    document.getElementById("totalSub").textContent = (exList.length
       ? "Sin contar las apps excluidas. Toca el gráfico para ver cada semana."
-      : "Toca el gráfico para ver cada semana";
+      : "Toca el gráfico para ver cada semana.") + tendTxt;
     lineChart(document.getElementById("chartTotal"),
       weeks.map(function (w) { return dayLabel(w.lunes); }),
-      [{ name: "Promedio diario", color: "--series-1", values: A.map(function (w) { return w.prom; }) }]);
+      [{ name: "Promedio diario", color: "--series-1", values: proms, trend: true }]);
 
     renderBars();
     renderApps();
     renderExcl();
 
+    document.getElementById("histCount").textContent = weeks.length + (weeks.length === 1 ? " semana" : " semanas");
     document.getElementById("tbody").innerHTML = weeks.map(function (w, i) {
       var top = A[i].apps.slice().sort(function (a, b) { return b.diario - a.diario; })[0];
       return "<tr><td>" + dayLabel(w.lunes) + "</td><td class=\"n\">" + fmt(A[i].prom) + "</td><td>" +
@@ -757,7 +798,9 @@ textarea {
   // Abierta desde un ícono de la pantalla de inicio ("app web"): su almacenamiento es distinto al de Safari
   var esAppInicio = window.navigator.standalone === true ||
     (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
-  if (esAppInicio && !INCRUSTADO) document.getElementById("standalone").classList.remove("hidden");
+  function avisoAppInicio() {
+    document.getElementById("standalone").classList.toggle("hidden", !(esAppInicio && !INCRUSTADO && !weeks.length));
+  }
   document.getElementById("exportBtn").addEventListener("click", function () {
     var raw = load();
     if (!raw) return;
